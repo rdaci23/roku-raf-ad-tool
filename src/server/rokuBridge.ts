@@ -18,6 +18,26 @@ const xmlParser = new XMLParser({
   trimValues: true,
 });
 
+function getEcpPort(): number {
+  const parsed = Number(process.env.ROKU_ECP_PORT);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 8060;
+}
+
+function getDevPortSuffix(): string {
+  const parsed = Number(process.env.ROKU_DEV_PORT);
+  return Number.isFinite(parsed) && parsed > 0 && parsed !== 80 ? `:${parsed}` : '';
+}
+
+function getDebugPort8080(): number {
+  const parsed = Number(process.env.ROKU_DEBUG_PORT);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 8080;
+}
+
+function getConsolePort8085(): number {
+  const parsed = Number(process.env.ROKU_CONSOLE_PORT);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 8085;
+}
+
 export async function discoverRokuDevices(timeoutMs = 1800): Promise<Array<{ ip: string; location: string }>> {
   return new Promise((resolve) => {
     const found = new Map<string, string>();
@@ -71,7 +91,7 @@ export async function discoverRokuDevices(timeoutMs = 1800): Promise<Array<{ ip:
 export async function queryRokuDeviceInfo(ip: string): Promise<RokuDeviceInfo> {
   const cleanIp = ip.trim();
   try {
-    const resp = await fetch(`http://${cleanIp}:8060/query/device-info`, {
+    const resp = await fetch(`http://${cleanIp}:${getEcpPort()}/query/device-info`, {
       signal: AbortSignal.timeout(3000),
     });
     if (!resp.ok) {
@@ -103,7 +123,7 @@ export async function queryRokuDeviceInfo(ip: string): Promise<RokuDeviceInfo> {
 }
 
 export async function queryRokuMediaPlayer(ip: string): Promise<RokuMediaPlayerState> {
-  const resp = await fetch(`http://${ip.trim()}:8060/query/media-player`, {
+  const resp = await fetch(`http://${ip.trim()}:${getEcpPort()}/query/media-player`, {
     signal: AbortSignal.timeout(2500),
   });
   const rawXml = await resp.text();
@@ -123,7 +143,7 @@ export async function queryRokuMediaPlayer(ip: string): Promise<RokuMediaPlayerS
 }
 
 export async function sendRokuKeypress(ip: string, key: string): Promise<void> {
-  const resp = await fetch(`http://${ip.trim()}:8060/keypress/${encodeURIComponent(key)}`, {
+  const resp = await fetch(`http://${ip.trim()}:${getEcpPort()}/keypress/${encodeURIComponent(key)}`, {
     method: 'POST',
     signal: AbortSignal.timeout(2500),
   });
@@ -173,7 +193,7 @@ export async function launchTagOnRoku(
   const path = req.useInputIfRunning
     ? `/input?${q.toString()}`
     : `/launch/${encodeURIComponent(channelId)}?${q.toString()}`;
-  const endpoint = `http://${ip}:8060${path}`;
+  const endpoint = `http://${ip}:${getEcpPort()}${path}`;
   const resp = await fetch(endpoint, {
     method: 'POST',
     signal: AbortSignal.timeout(4000),
@@ -203,7 +223,7 @@ export async function launchExternalChannelOnRoku(
   const path = req.useInputIfRunning
     ? `/input?${q.toString()}`
     : `/launch/${encodeURIComponent(channelId)}?${q.toString()}`;
-  const endpoint = `http://${ip}:8060${path}`;
+  const endpoint = `http://${ip}:${getEcpPort()}${path}`;
   const resp = await fetch(endpoint, {
     method: 'POST',
     signal: AbortSignal.timeout(4000),
@@ -224,8 +244,8 @@ export async function queryRokuInstalledDevApp(ip: string): Promise<{
 }> {
   const cleanIp = ip.trim();
   const [appsResp, activeResp] = await Promise.all([
-    fetch(`http://${cleanIp}:8060/query/apps`, { signal: AbortSignal.timeout(3000) }),
-    fetch(`http://${cleanIp}:8060/query/active-app`, { signal: AbortSignal.timeout(3000) }),
+    fetch(`http://${cleanIp}:${getEcpPort()}/query/apps`, { signal: AbortSignal.timeout(3000) }),
+    fetch(`http://${cleanIp}:${getEcpPort()}/query/active-app`, { signal: AbortSignal.timeout(3000) }),
   ]);
 
   let devAppTitle: string | undefined;
@@ -263,7 +283,7 @@ export async function queryRokuInstalledDevApp(ip: string): Promise<{
 export async function queryRokuPerformance8080(ip: string, timeoutMs = 2500): Promise<RokuPerfSnapshot> {
   const cleanIp = ip.trim();
   return new Promise((resolve) => {
-    const sock = net.createConnection({ host: cleanIp, port: 8080 });
+    const sock = net.createConnection({ host: cleanIp, port: getDebugPort8080() });
     let raw = '';
     let finished = false;
 
@@ -471,7 +491,7 @@ async function fetchWithRokuDigest(opts: {
   body?: Uint8Array;
   timeoutMs?: number;
 }): Promise<Response> {
-  const url = `http://${opts.ip}${opts.uri}`;
+  const url = `http://${opts.ip}${getDevPortSuffix()}${opts.uri}`;
   const probe = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(4000) });
   const wwwAuth = probe.headers.get('www-authenticate') || '';
 
@@ -620,7 +640,7 @@ export class RokuDebugConsoleBridge {
     const targetIp = ip.trim();
 
     return new Promise((resolve, reject) => {
-      const sock = net.createConnection({ host: targetIp, port: 8085 });
+      const sock = net.createConnection({ host: targetIp, port: getConsolePort8085() });
       let settled = false;
 
       sock.setTimeout(4000);

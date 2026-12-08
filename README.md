@@ -1,5 +1,7 @@
 # Roku RAF Ad Tool
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/rdaci23-roku-raf-ad-tool-sx79tq?v=8ff2a05df5e62f178fc853888e886fc4)](https://m8ven.ai/mcp/rdaci23-roku-raf-ad-tool-sx79tq?s=readme)
+
 Unified engineering, debugging, and certification workbench for the **Roku Advertising Framework (RAF)** — built for **both humans (5-tab Web Workbench + Roku SceneGraph TV UI) and AI agents (`raf --json` CLI, MCP server, `/llms.txt`, and OpenAPI)**.
 
 Covers static BrightScript channel scanning, **CSAI (VAST 2.0–4.2 / VMAP 1.0 / FreeWheel SmartXML)**, **Client-Stitched Pods**, **Custom Skippable SceneGraph UI**, **VOD & Live Linear SSAI (`#EXT-X-DATERANGE` / SCTE-35)**, **MPEG-DASH (`.mpd`)**, and **Google Ad Manager DAI**.
