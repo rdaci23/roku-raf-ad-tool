@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { generateBrightScriptSnippet } from '../shared/brsCodeGenerator.js';
 import { importHarArchive } from '../shared/harImporter.js';
 import { inspectStreamManifest } from '../shared/manifestInspector.js';
@@ -23,22 +24,52 @@ import {
 } from '../server/rokuBridge.js';
 import { fetchAndUnwrapAdTag } from '../server/tagProxy.js';
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc: '2.0';
   id?: string | number | null;
   method: string;
   params?: Record<string, unknown>;
 }
 
-const PORT = process.env.PORT || '4321';
-const API_BASE = process.env.RAF_API_URL || `http://127.0.0.1:${PORT}`;
-const LAN_BASE = `http://${detectLanIp()}:${PORT}`;
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+}
 
-const TOOLS = [
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  annotations: McpToolAnnotations;
+  inputSchema: Record<string, unknown>;
+}
+
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
+
+function getApiBase(): string {
+  const port = process.env.PORT || '4321';
+  return process.env.RAF_API_URL || `http://127.0.0.1:${port}`;
+}
+
+function getLanBase(): string {
+  const port = process.env.PORT || '4321';
+  return `http://${detectLanIp()}:${port}`;
+}
+
+export const TOOLS: McpToolDefinition[] = [
   {
     name: 'validate_ad_tag',
     description:
       'Validate a VAST (2.0-4.2), VMAP (1.0), or FreeWheel SmartXML string or remote URL against Roku RAF & Roku Ad-Load Certification policies, unrolling Wrapper chains.',
+    annotations: {
+      title: 'Validate Ad Tag',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -59,6 +90,13 @@ const TOOLS = [
   {
     name: 'inspect_stream_manifest',
     description: 'Inspect an HLS (.m3u8) or MPEG-DASH (.mpd) manifest for variants, #EXT-X-DATERANGE, #EXT-X-DISCONTINUITY, and SCTE-35 ad cues.',
+    annotations: {
+      title: 'Inspect Stream Manifest',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -70,6 +108,13 @@ const TOOLS = [
   {
     name: 'audit_vendor_ad_url',
     description: 'Audit a GAM, Google DAI, SpringServe, Publica, or FreeWheel CTV ad request URL for RIDA, Limit Ad Tracking, US-Privacy, GPP, and correlator compliance.',
+    annotations: {
+      title: 'Audit Vendor Ad Request URL',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       required: ['url'],
@@ -81,6 +126,13 @@ const TOOLS = [
   {
     name: 'generate_raf_brightscript',
     description: 'Generate copy-ready Roku BrightScript SceneGraph Task code using Roku_Ads.brs for csai, csai-stitched, csai-skippable, ssai, ssai-live, or google-dai.',
+    annotations: {
+      title: 'Generate RAF BrightScript',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       required: ['mode', 'adTagOrStreamUrl'],
@@ -98,6 +150,13 @@ const TOOLS = [
     name: 'scan_roku_channel_repo',
     description:
       'Statically scan a Roku BrightScript / SceneGraph channel directory (manifest, .brs, .xml) for RAF certification violations, Render-thread violations, RIDA/LAT privacy leaks, and Roku OS 16 runtime crashes.',
+    annotations: {
+      title: 'Scan Roku Channel Repository',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       required: ['path'],
@@ -109,6 +168,13 @@ const TOOLS = [
   {
     name: 'roku_device_status',
     description: 'Query ECP device info, model, OS version, RIDA, and developer mode status of a Roku device on the LAN.',
+    annotations: {
+      title: 'Query Roku Device Status',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       required: ['ip'],
@@ -120,6 +186,13 @@ const TOOLS = [
   {
     name: 'cue_live_scte35_break',
     description: 'Cue an immediate SCTE-35 / #EXT-X-DATERANGE ad break in the local Live Linear HLS sliding-window stream.',
+    annotations: {
+      title: 'Cue Live SCTE-35 Ad Break',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -131,6 +204,13 @@ const TOOLS = [
   {
     name: 'get_session_beacon_audit',
     description: 'Retrieve captured beacons, Expected-vs-Actual beacon diff, quartile timing drift, and Roku Certification checks for a session.',
+    annotations: {
+      title: 'Get Session Beacon Audit',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,6 +222,13 @@ const TOOLS = [
   {
     name: 'capture_roku_screenshot',
     description: 'Capture a developer channel screenshot from a Roku device via /plugin_inspect.',
+    annotations: {
+      title: 'Capture Roku Screenshot',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       required: ['ip', 'password'],
@@ -155,6 +242,13 @@ const TOOLS = [
   {
     name: 'import_har_file',
     description: 'Import and audit a Charles / mitmproxy .har capture file from disk.',
+    annotations: {
+      title: 'Import HAR Capture File',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       required: ['path'],
@@ -167,6 +261,13 @@ const TOOLS = [
     name: 'roku_performance_profile',
     description:
       'Query Roku OS Debug Server (:8080) chanperf, r2d2_bitmaps, and sgnodes for live Channel RAM (MB), CPU %, GPU Texture VRAM utilization %, and SceneGraph node count.',
+    annotations: {
+      title: 'Profile Roku Performance (:8080)',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       required: ['ip'],
@@ -179,6 +280,13 @@ const TOOLS = [
     name: 'attach_external_roku_channel',
     description:
       'Deep-link launch (/launch) or warm input (/input) into ANY sideloaded dev or installed Roku channel with contentId & mediaType without overwriting the dev slot.',
+    annotations: {
+      title: 'Attach External Roku Channel',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: 'object',
       required: ['ip', 'contentId', 'mediaType'],
@@ -198,6 +306,13 @@ const TOOLS = [
     name: 'configure_chaos_fault',
     description:
       'Configure Ad Chaos / Network Fault injection on local /proxy/tag and Mock endpoints to test Roku channel resilience against ad server outages.',
+    annotations: {
+      title: 'Configure Ad Chaos Fault',
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: 'object',
       required: ['mode'],
@@ -223,7 +338,7 @@ const TOOLS = [
   },
 ];
 
-async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+export async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
   if (name === 'validate_ad_tag') {
     const policy: RokuAdPolicyContext | undefined =
       args.mediaType || args.contentLengthSec
@@ -260,7 +375,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
       code: generateBrightScriptSnippet({
         mode: (args.mode as RafPlaybackMode) || 'csai',
         adTagOrStreamUrl: String(args.adTagOrStreamUrl),
-        contentUrl: args.contentUrl ? String(args.contentUrl) : `${LAN_BASE}/media/content-main.mp4`,
+        contentUrl: args.contentUrl ? String(args.contentUrl) : `${getLanBase()}/media/content-main.mp4`,
         prefs: DEFAULT_RAF_RUNTIME_PREFS,
       }),
     };
@@ -271,7 +386,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
   }
 
   if (name === 'cue_live_scte35_break') {
-    const resp = await fetch(`${API_BASE}/api/live/cue-break`, {
+    const resp = await fetch(`${getApiBase()}/api/live/cue-break`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -285,7 +400,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
   if (name === 'get_session_beacon_audit') {
     const sid = encodeURIComponent(String(args.sessionId || 'roku-tv'));
     const tol = Number(args.toleranceSec || 1.5);
-    const resp = await fetch(`${API_BASE}/api/audit?session=${sid}&toleranceSec=${tol}`);
+    const resp = await fetch(`${getApiBase()}/api/audit?session=${sid}&toleranceSec=${tol}`);
     return resp.json();
   }
 
@@ -322,7 +437,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
   }
 
   if (name === 'configure_chaos_fault') {
-    const resp = await fetch(`${API_BASE}/api/chaos`, {
+    const resp = await fetch(`${getApiBase()}/api/chaos`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -335,6 +450,72 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
   }
 
   throw new Error(`Unknown MCP tool: ${name}`);
+}
+
+export async function processJsonRpcRequest(req: JsonRpcRequest): Promise<Record<string, unknown> | null> {
+  if (req.method === 'notifications/initialized') return null;
+
+  if (req.method === 'initialize') {
+    const requestedVersion = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '';
+    const protocolVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requestedVersion)
+      ? requestedVersion
+      : '2025-03-26';
+    return {
+      jsonrpc: '2.0',
+      id: req.id ?? null,
+      result: {
+        protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'roku-raf-ad-tool', version: '1.1.0' },
+      },
+    };
+  }
+
+  if (req.method === 'ping') {
+    return { jsonrpc: '2.0', id: req.id ?? null, result: {} };
+  }
+
+  if (req.method === 'tools/list') {
+    return {
+      jsonrpc: '2.0',
+      id: req.id ?? null,
+      result: { tools: TOOLS },
+    };
+  }
+
+  if (req.method === 'tools/call') {
+    try {
+      const toolName = String(req.params?.name || '');
+      const toolArgs = (req.params?.arguments as Record<string, unknown>) ?? {};
+      const data = await callTool(toolName, toolArgs);
+      return {
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        },
+      };
+    } catch (err) {
+      return {
+        jsonrpc: '2.0',
+        id: req.id ?? null,
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+        },
+      };
+    }
+  }
+
+  if (req.id !== undefined) {
+    return {
+      jsonrpc: '2.0',
+      id: req.id,
+      error: { code: -32601, message: `Method not found: ${req.method}` },
+    };
+  }
+
+  return null;
 }
 
 let useHeaderFraming = false;
@@ -350,95 +531,53 @@ function sendResponse(payload: unknown): void {
 }
 
 async function handleRequest(req: JsonRpcRequest): Promise<void> {
-  if (req.method === 'notifications/initialized') return;
-
-  if (req.method === 'initialize') {
-    sendResponse({
-      jsonrpc: '2.0',
-      id: req.id ?? null,
-      result: {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
-        serverInfo: { name: 'roku-raf-ad-tool', version: '0.2.0' },
-      },
-    });
-    return;
-  }
-
-  if (req.method === 'ping') {
-    sendResponse({ jsonrpc: '2.0', id: req.id ?? null, result: {} });
-    return;
-  }
-
-  if (req.method === 'tools/list') {
-    sendResponse({
-      jsonrpc: '2.0',
-      id: req.id ?? null,
-      result: { tools: TOOLS },
-    });
-    return;
-  }
-
-  if (req.method === 'tools/call') {
-    try {
-      const toolName = String(req.params?.name || '');
-      const toolArgs = ((req.params?.arguments as Record<string, unknown>) ?? {});
-      const data = await callTool(toolName, toolArgs);
-      sendResponse({
-        jsonrpc: '2.0',
-        id: req.id ?? null,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
-        },
-      });
-    } catch (err) {
-      sendResponse({
-        jsonrpc: '2.0',
-        id: req.id ?? null,
-        result: {
-          isError: true,
-          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
-        },
-      });
-    }
-    return;
-  }
-
-  if (req.id !== undefined) {
-    sendResponse({
-      jsonrpc: '2.0',
-      id: req.id,
-      error: { code: -32601, message: `Method not found: ${req.method}` },
-    });
+  const response = await processJsonRpcRequest(req);
+  if (response) {
+    sendResponse(response);
   }
 }
 
-let rawBuf = Buffer.alloc(0);
-process.stdin.on('data', (chunk: Buffer) => {
-  rawBuf = Buffer.concat([rawBuf, chunk]);
+export function startMcpStdioServer(): void {
+  let rawBuf = Buffer.alloc(0);
+  process.stdin.on('data', (chunk: Buffer) => {
+    rawBuf = Buffer.concat([rawBuf, chunk]);
 
-  while (rawBuf.length > 0) {
-    const str = rawBuf.toString('utf8');
-    if (str.startsWith('Content-Length:')) {
-      useHeaderFraming = true;
-      const sepIdx = rawBuf.indexOf('\r\n\r\n');
-      if (sepIdx === -1) return;
-      const headerPart = rawBuf.subarray(0, sepIdx).toString('utf8');
-      const lenMatch = headerPart.match(/Content-Length:\s*(\d+)/i);
-      const bodyLen = lenMatch ? Number.parseInt(lenMatch[1], 10) : 0;
-      const totalLen = sepIdx + 4 + bodyLen;
-      if (rawBuf.length < totalLen) return;
-      const bodyStr = rawBuf.subarray(sepIdx + 4, totalLen).toString('utf8');
-      rawBuf = rawBuf.subarray(totalLen);
-      void handleRequest(JSON.parse(bodyStr) as JsonRpcRequest);
-    } else {
-      const nlIdx = rawBuf.indexOf('\n');
-      if (nlIdx === -1) return;
-      const line = rawBuf.subarray(0, nlIdx).toString('utf8').trim();
-      rawBuf = rawBuf.subarray(nlIdx + 1);
-      if (line) {
-        void handleRequest(JSON.parse(line) as JsonRpcRequest);
+    while (rawBuf.length > 0) {
+      const str = rawBuf.toString('utf8');
+      if (str.startsWith('Content-Length:')) {
+        useHeaderFraming = true;
+        const sepIdx = rawBuf.indexOf('\r\n\r\n');
+        if (sepIdx === -1) return;
+        const headerPart = rawBuf.subarray(0, sepIdx).toString('utf8');
+        const lenMatch = headerPart.match(/Content-Length:\s*(\d+)/i);
+        const bodyLen = lenMatch ? Number.parseInt(lenMatch[1], 10) : 0;
+        const totalLen = sepIdx + 4 + bodyLen;
+        if (rawBuf.length < totalLen) return;
+        const bodyStr = rawBuf.subarray(sepIdx + 4, totalLen).toString('utf8');
+        rawBuf = rawBuf.subarray(totalLen);
+        void handleRequest(JSON.parse(bodyStr) as JsonRpcRequest);
+      } else {
+        const nlIdx = rawBuf.indexOf('\n');
+        if (nlIdx === -1) return;
+        const line = rawBuf.subarray(0, nlIdx).toString('utf8').trim();
+        rawBuf = rawBuf.subarray(nlIdx + 1);
+        if (line) {
+          void handleRequest(JSON.parse(line) as JsonRpcRequest);
+        }
       }
     }
+  });
+}
+
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(process.argv[1]));
+  } catch {
+    return fileURLToPath(import.meta.url) === resolve(process.argv[1]);
   }
-});
+}
+
+if (isMainModule()) {
+  startMcpStdioServer();
+}
